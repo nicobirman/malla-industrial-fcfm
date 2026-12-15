@@ -12,18 +12,18 @@ export const DiiGuideModal: React.FC<DiiGuideModalProps> = ({ open, onClose }) =
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-[2px] p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-[2px] p-2 sm:p-4"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Resumen Guía DII — Ingeniería Civil Industrial"
-        className="w-full max-w-3xl max-h-[88vh] rounded-xl border border-[#DCDFE4] dark:border-[#262B35] bg-white dark:bg-[#14171D] shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-3xl max-h-[92dvh] rounded-xl border border-[#DCDFE4] dark:border-[#262B35] bg-white dark:bg-[#14171D] shadow-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="h-1 w-full bg-[#D32C2C]" />
-        <div className="px-6 py-4 border-b border-[#E3E5E8] dark:border-[#262B35] flex items-center justify-between">
+        <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-[#E3E5E8] dark:border-[#262B35] flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="p-2 rounded-md bg-[#FCF0F0] dark:bg-[#311517] text-[#D32C2C] dark:text-[#F06565]">
               <BookOpen className="w-5 h-5" />

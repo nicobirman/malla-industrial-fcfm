@@ -41,11 +41,13 @@ interface CourseDetailDrawerProps {
   creditsPerSemester: number;
   baseProjection: GraduationProjection;
   customOverrides: Record<string, CustomCourseOverride>;
+  assignedSemester: number;
   onClose: () => void;
   onSelectCourse: (id: string) => void;
   onSetStatus: (courseId: string, next: 'approved' | 'in_progress' | 'pending') => void;
   onApproveWithAncestors: (courseId: string) => void;
   onUpdateCustomOverride: (courseId: string, override: CustomCourseOverride | null) => void;
+  onMoveCourseToSemester: (courseId: string, targetSemester: number) => void;
 }
 
 function formatYears(value: number): string {
@@ -63,11 +65,13 @@ export const CourseDetailDrawer: React.FC<CourseDetailDrawerProps> = ({
   creditsPerSemester,
   baseProjection,
   customOverrides,
+  assignedSemester,
   onClose,
   onSelectCourse,
   onSetStatus,
   onApproveWithAncestors,
   onUpdateCustomOverride,
+  onMoveCourseToSemester,
 }) => {
   const failureImpact = useMemo(() => {
     if (!course || !status || status === 'approved' || status === 'locked') return null;
@@ -134,7 +138,9 @@ export const CourseDetailDrawer: React.FC<CourseDetailDrawerProps> = ({
               {displayCode}
             </span>
             <span className="text-xs font-semibold text-[#5C6778] dark:text-[#98A2B3]">
-              {SEMESTER_ROMAN[course.semester]} Semestre · {STAGE_METADATA[course.stage].shortLabel}
+              {SEMESTER_ROMAN[assignedSemester]} Semestre
+              {assignedSemester !== course.semester ? ` (orig. ${SEMESTER_ROMAN[course.semester]})` : ''} ·{' '}
+              {STAGE_METADATA[course.stage].shortLabel}
             </span>
             <span className="tabular-nums text-xs font-bold text-[#222831] dark:text-[#E5E7EB] bg-[#F1F3F5] dark:bg-[#222630] px-2 py-0.5 rounded">
               {course.credits} cr
@@ -223,6 +229,56 @@ export const CourseDetailDrawer: React.FC<CourseDetailDrawerProps> = ({
               Aprobar este ramo y sus {missingAncestorsCount} prerrequisito(s) pendientes
             </button>
           )}
+        </section>
+
+        {/* Move to another semester (great on both mobile and desktop) */}
+        <section>
+          <div className="flex items-center justify-between mb-2">
+            <h3 className="text-[11px] font-bold uppercase tracking-wider text-[#5C6778] dark:text-[#98A2B3]">
+              Semestre en tu malla
+            </h3>
+            {assignedSemester !== course.semester && (
+              <button
+                type="button"
+                onClick={() => onMoveCourseToSemester(course.id, course.semester)}
+                className="text-[11px] font-semibold text-[#D32C2C] hover:underline"
+              >
+                Volver a Sem {SEMESTER_ROMAN[course.semester]}
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-6 gap-1.5">
+            {Array.from({ length: 11 }, (_, idx) => idx + 1).map((sem) => {
+              const isCurrent = assignedSemester === sem;
+              const isOriginal = course.semester === sem;
+              return (
+                <button
+                  key={sem}
+                  type="button"
+                  onClick={() => onMoveCourseToSemester(course.id, sem)}
+                  className={`rounded-md border py-1.5 text-xs font-bold tabular-nums transition-colors ${
+                    isCurrent
+                      ? sem <= 4
+                        ? 'border-[#1B4D89] bg-[#1B4D89] text-white'
+                        : 'border-[#D32C2C] bg-[#D32C2C] text-white'
+                      : isOriginal
+                      ? 'border-[#5C6778]/50 bg-[#F5F6F8] dark:bg-[#1E232D] text-[#1E242B] dark:text-white'
+                      : 'border-[#E3E5E8] dark:border-[#262B35] bg-white dark:bg-[#191D25] text-[#5C6778] dark:text-[#98A2B3] hover:border-[#1E242B] dark:hover:border-white'
+                  }`}
+                  title={
+                    isOriginal
+                      ? `${SEMESTER_ROMAN[sem]} Semestre (semestre oficial)`
+                      : `Mover a ${SEMESTER_ROMAN[sem]} Semestre`
+                  }
+                >
+                  {SEMESTER_ROMAN[sem]}
+                </button>
+              );
+            })}
+          </div>
+          <p className="mt-1.5 text-[11px] text-[#7A8494]">
+            En PC también puedes arrastrar el ramo a otro semestre o soltarlo encima de otro ramo para intercambiarlos.
+          </p>
         </section>
 
         {/* Failure Impact Simulator Card */}

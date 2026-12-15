@@ -47,6 +47,8 @@ export interface CurriculumState {
   approvedIds: string[];
   inProgressIds: string[];
   customOverrides: Record<string, CustomCourseOverride>;
+  customSemesters: Record<string, number>;
+  customOrder: Record<number, string[]>;
   showAllConnections: boolean;
   entryYear: number;
   creditsPerSemester: number;

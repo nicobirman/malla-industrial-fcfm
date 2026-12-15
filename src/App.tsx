@@ -1,5 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, CheckCircle2, Info, Undo2, X } from 'lucide-react';
+import {
+  Check,
+  CheckCircle2,
+  Columns3,
+  Info,
+  LayoutList,
+  RotateCcw,
+  Undo2,
+  X,
+} from 'lucide-react';
 import { ConnectionsOverlay } from './components/ConnectionsOverlay';
 import { CourseCard, type HighlightRole } from './components/CourseCard';
 import { CourseDetailDrawer } from './components/CourseDetailDrawer';
@@ -49,10 +58,41 @@ const DEFAULT_STATE: CurriculumState = {
   approvedIds: [],
   inProgressIds: [],
   customOverrides: {},
+  customSemesters: {},
+  customOrder: {},
   showAllConnections: false,
   entryYear: 2024,
   creditsPerSemester: 30,
 };
+
+function sanitizeCustomSemesters(
+  raw: unknown,
+  validIds: Set<string>
+): Record<string, number> {
+  const result: Record<string, number> = {};
+  if (!raw || typeof raw !== 'object') return result;
+  for (const [id, sem] of Object.entries(raw as Record<string, unknown>)) {
+    if (validIds.has(id) && typeof sem === 'number' && sem >= 1 && sem <= 11) {
+      result[id] = Math.round(sem);
+    }
+  }
+  return result;
+}
+
+function sanitizeCustomOrder(
+  raw: unknown,
+  validIds: Set<string>
+): Record<number, string[]> {
+  const result: Record<number, string[]> = {};
+  if (!raw || typeof raw !== 'object') return result;
+  for (const [key, list] of Object.entries(raw as Record<string, unknown>)) {
+    const sem = Number(key);
+    if (sem >= 1 && sem <= 11 && Array.isArray(list)) {
+      result[sem] = list.filter((id): id is string => typeof id === 'string' && validIds.has(id));
+    }
+  }
+  return result;
+}
 
 function loadInitialState(): CurriculumState {
   try {
@@ -71,6 +111,8 @@ function loadInitialState(): CurriculumState {
         parsed.customOverrides && typeof parsed.customOverrides === 'object'
           ? parsed.customOverrides
           : {},
+      customSemesters: sanitizeCustomSemesters(parsed.customSemesters, validIds),
+      customOrder: sanitizeCustomOrder(parsed.customOrder, validIds),
       showAllConnections:
         typeof parsed.showAllConnections === 'boolean' ? parsed.showAllConnections : false,
       entryYear:
@@ -112,12 +154,29 @@ export const App: React.FC = () => {
   const [roadmapOpen, setRoadmapOpen] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [layoutVersion, setLayoutVersion] = useState(0);
+  const [mobileViewMode, setMobileViewMode] = useState<'list' | 'board'>('list');
+  const [mobileSelectedSemester, setMobileSelectedSemester] = useState<number | 'all'>('all');
+
+  // Drag & Drop state
+  const [draggedCourseId, setDraggedCourseId] = useState<string | null>(null);
+  const [dragOverSemester, setDragOverSemester] = useState<number | null>(null);
+  const [swapTargetCourseId, setSwapTargetCourseId] = useState<string | null>(null);
 
   const boardRef = useRef<HTMLDivElement | null>(null);
   const cardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const toastTimerRef = useRef<number | null>(null);
 
   const graph = useMemo(() => buildCourseGraph(COURSES), []);
+
+  const handleHoverStart = useCallback((id: string) => {
+    if (typeof window !== 'undefined' && window.matchMedia?.('(hover: hover)').matches) {
+      setHoveredCourseId(id);
+    }
+  }, []);
+
+  const handleHoverEnd = useCallback(() => {
+    setHoveredCourseId(null);
+  }, []);
 
   useEffect(() => {
     try {
@@ -162,6 +221,15 @@ export const App: React.FC = () => {
 
   const approvedSet = useMemo(() => new Set(state.approvedIds), [state.approvedIds]);
   const inProgressSet = useMemo(() => new Set(state.inProgressIds), [state.inProgressIds]);
+
+  const getEffectiveSemester = useCallback(
+    (courseId: string): number => {
+      const custom = state.customSemesters[courseId];
+      if (custom && custom >= 1 && custom <= 11) return custom;
+      return graph.byId.get(courseId)?.semester ?? 1;
+    },
+    [state.customSemesters, graph]
+  );
 
   const approvedCredits = useMemo(
     () => computeApprovedCredits(COURSES, approvedSet),
@@ -219,16 +287,51 @@ export const App: React.FC = () => {
     [graph, approvedSet, inProgressSet, state.entryYear, state.creditsPerSemester]
   );
 
+  // Courses grouped by effective semester and custom slot order
   const coursesBySemester = useMemo(() => {
     const map = new Map<number, Course[]>();
     for (let s = 1; s <= 11; s++) {
       map.set(s, []);
     }
     for (const c of COURSES) {
-      map.get(c.semester)?.push(c);
+      const sem = state.customSemesters[c.id] ?? c.semester;
+      map.get(sem)?.push(c);
+    }
+    for (let s = 1; s <= 11; s++) {
+      const list = map.get(s) ?? [];
+      const order = state.customOrder[s];
+      if (order && order.length > 0) {
+        const idxMap = new Map(order.map((id, i) => [id, i]));
+        list.sort((a, b) => {
+          const ia = idxMap.get(a.id) ?? Number.MAX_SAFE_INTEGER;
+          const ib = idxMap.get(b.id) ?? Number.MAX_SAFE_INTEGER;
+          return ia - ib;
+        });
+      }
     }
     return map;
-  }, []);
+  }, [state.customSemesters, state.customOrder]);
+
+  // Detect any moved course placed at or before one of its prerequisites
+  const prereqOrderWarnings = useMemo(() => {
+    const warnings = new Set<string>();
+    for (const c of COURSES) {
+      const mySem = state.customSemesters[c.id] ?? c.semester;
+      for (const prereqId of c.prerequisites) {
+        const prereqCourse = graph.byId.get(prereqId);
+        if (!prereqCourse) continue;
+        const prereqSem = state.customSemesters[prereqId] ?? prereqCourse.semester;
+        if (mySem <= prereqSem) {
+          warnings.add(c.id);
+          break;
+        }
+      }
+    }
+    return warnings;
+  }, [state.customSemesters, graph]);
+
+  const hasCustomLayout =
+    Object.keys(state.customSemesters).length > 0 || Object.keys(state.customOrder).length > 0;
 
   const registerCardRef = useCallback((id: string, el: HTMLDivElement | null) => {
     if (el) {
@@ -240,7 +343,14 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     setLayoutVersion((v) => v + 1);
-  }, [statusFilter, state.inProgressIds.length, selectedCourseId]);
+  }, [
+    statusFilter,
+    state.inProgressIds.length,
+    selectedCourseId,
+    state.customSemesters,
+    state.customOrder,
+    mobileViewMode,
+  ]);
 
   const commitState = useCallback(
     (updater: (prev: CurriculumState) => CurriculumState, saveUndo = true) => {
@@ -258,6 +368,220 @@ export const App: React.FC = () => {
     setPreviousState(null);
     setToast(null);
   }, [previousState]);
+
+  const handleMoveCourseToSemester = useCallback(
+    (courseId: string, targetSemester: number) => {
+      const course = graph.byId.get(courseId);
+      if (!course || targetSemester < 1 || targetSemester > 11) return;
+      const currentSem = state.customSemesters[courseId] ?? course.semester;
+      if (currentSem === targetSemester) return;
+
+      // Check prerequisite order conflicts for friendly warning
+      const conflictingPrereqs = course.prerequisites
+        .map((pid) => graph.byId.get(pid))
+        .filter((p): p is Course => Boolean(p))
+        .filter((p) => (state.customSemesters[p.id] ?? p.semester) >= targetSemester);
+
+      commitState((prev) => {
+        const nextCustomSemesters = { ...prev.customSemesters };
+        if (targetSemester === course.semester) {
+          delete nextCustomSemesters[courseId];
+        } else {
+          nextCustomSemesters[courseId] = targetSemester;
+        }
+
+        const nextCustomOrder: Record<number, string[]> = { ...prev.customOrder };
+        const oldList = (coursesBySemester.get(currentSem) ?? [])
+          .map((c) => c.id)
+          .filter((id) => id !== courseId);
+        const newList = [
+          ...(coursesBySemester.get(targetSemester) ?? [])
+            .map((c) => c.id)
+            .filter((id) => id !== courseId),
+          courseId,
+        ];
+        nextCustomOrder[currentSem] = oldList;
+        nextCustomOrder[targetSemester] = newList;
+
+        return {
+          ...prev,
+          customSemesters: nextCustomSemesters,
+          customOrder: nextCustomOrder,
+        };
+      });
+
+      if (conflictingPrereqs.length > 0) {
+        showToast(
+          `Moviste ${course.code} al ${SEMESTER_ROMAN[targetSemester]} Semestre`,
+          {
+            subtext: `Ojo: quedó antes o junto a su requisito ${conflictingPrereqs.map((p) => p.code).join(', ')}.`,
+            tone: 'warning',
+            canUndo: true,
+          }
+        );
+      } else {
+        showToast(
+          `Moviste ${course.code} al ${SEMESTER_ROMAN[targetSemester]} Semestre`,
+          {
+            subtext: `Antes estaba en ${SEMESTER_ROMAN[currentSem]} Semestre.`,
+            tone: 'info',
+            canUndo: true,
+          }
+        );
+      }
+    },
+    [graph, state.customSemesters, coursesBySemester, commitState, showToast]
+  );
+
+  const handleSwapCourses = useCallback(
+    (sourceId: string, targetId: string) => {
+      if (sourceId === targetId) return;
+      const sourceCourse = graph.byId.get(sourceId);
+      const targetCourse = graph.byId.get(targetId);
+      if (!sourceCourse || !targetCourse) return;
+
+      const sourceSem = state.customSemesters[sourceId] ?? sourceCourse.semester;
+      const targetSem = state.customSemesters[targetId] ?? targetCourse.semester;
+
+      commitState((prev) => {
+        const nextCustomSemesters = { ...prev.customSemesters };
+        const nextCustomOrder: Record<number, string[]> = { ...prev.customOrder };
+
+        if (sourceSem === targetSem) {
+          // Swap positions within the same semester
+          const list = (coursesBySemester.get(sourceSem) ?? []).map((c) => c.id);
+          const idxA = list.indexOf(sourceId);
+          const idxB = list.indexOf(targetId);
+          if (idxA !== -1 && idxB !== -1) {
+            [list[idxA], list[idxB]] = [list[idxB], list[idxA]];
+            nextCustomOrder[sourceSem] = list;
+          }
+        } else {
+          // Swap semesters & exact slot indices
+          if (targetSem === sourceCourse.semester) {
+            delete nextCustomSemesters[sourceId];
+          } else {
+            nextCustomSemesters[sourceId] = targetSem;
+          }
+          if (sourceSem === targetCourse.semester) {
+            delete nextCustomSemesters[targetId];
+          } else {
+            nextCustomSemesters[targetId] = sourceSem;
+          }
+
+          const sourceList = (coursesBySemester.get(sourceSem) ?? []).map((c) => c.id);
+          const targetList = (coursesBySemester.get(targetSem) ?? []).map((c) => c.id);
+          const idxA = sourceList.indexOf(sourceId);
+          const idxB = targetList.indexOf(targetId);
+          if (idxA !== -1) sourceList[idxA] = targetId;
+          if (idxB !== -1) targetList[idxB] = sourceId;
+          nextCustomOrder[sourceSem] = sourceList;
+          nextCustomOrder[targetSem] = targetList;
+        }
+
+        return {
+          ...prev,
+          customSemesters: nextCustomSemesters,
+          customOrder: nextCustomOrder,
+        };
+      });
+
+      if (sourceSem === targetSem) {
+        showToast(`Reordenaste ${sourceCourse.code} ↔ ${targetCourse.code}`, {
+          subtext: `Dentro del ${SEMESTER_ROMAN[sourceSem]} Semestre.`,
+          tone: 'info',
+          canUndo: true,
+        });
+      } else {
+        showToast(`Intercambiaste ${sourceCourse.code} ↔ ${targetCourse.code}`, {
+          subtext: `${sourceCourse.code} pasó a Sem ${SEMESTER_ROMAN[targetSem]} y ${targetCourse.code} a Sem ${SEMESTER_ROMAN[sourceSem]}.`,
+          tone: 'success',
+          canUndo: true,
+        });
+      }
+    },
+    [graph, state.customSemesters, coursesBySemester, commitState, showToast]
+  );
+
+  const handleResetLayout = useCallback(() => {
+    if (!hasCustomLayout) return;
+    commitState((prev) => ({
+      ...prev,
+      customSemesters: {},
+      customOrder: {},
+    }));
+    showToast('Se restauró el orden oficial de la malla', {
+      subtext: 'Tus ramos aprobados se mantuvieron intactos.',
+      tone: 'info',
+      canUndo: true,
+    });
+  }, [hasCustomLayout, commitState, showToast]);
+
+  // HTML5 Drag & Drop handlers
+  const handleDragStart = useCallback((courseId: string, e: React.DragEvent) => {
+    setDraggedCourseId(courseId);
+    setHoveredCourseId(null);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', courseId);
+  }, []);
+
+  const handleDragEnd = useCallback(() => {
+    setDraggedCourseId(null);
+    setDragOverSemester(null);
+    setSwapTargetCourseId(null);
+  }, []);
+
+  const handleDragOverCard = useCallback(
+    (targetCourseId: string, e: React.DragEvent) => {
+      if (!draggedCourseId || draggedCourseId === targetCourseId) return;
+      e.dataTransfer.dropEffect = 'move';
+      setSwapTargetCourseId(targetCourseId);
+      setDragOverSemester(null);
+    },
+    [draggedCourseId]
+  );
+
+  const handleDragLeaveCard = useCallback((targetCourseId: string) => {
+    setSwapTargetCourseId((prev) => (prev === targetCourseId ? null : prev));
+  }, []);
+
+  const handleDropOnCard = useCallback(
+    (targetCourseId: string, e: React.DragEvent) => {
+      const sourceId = draggedCourseId || e.dataTransfer.getData('text/plain');
+      setDraggedCourseId(null);
+      setDragOverSemester(null);
+      setSwapTargetCourseId(null);
+      if (sourceId && sourceId !== targetCourseId) {
+        handleSwapCourses(sourceId, targetCourseId);
+      }
+    },
+    [draggedCourseId, handleSwapCourses]
+  );
+
+  const handleDragOverSemester = useCallback(
+    (semester: number, e: React.DragEvent) => {
+      if (!draggedCourseId) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      setDragOverSemester(semester);
+      setSwapTargetCourseId(null);
+    },
+    [draggedCourseId]
+  );
+
+  const handleDropOnSemester = useCallback(
+    (semester: number, e: React.DragEvent) => {
+      e.preventDefault();
+      const sourceId = draggedCourseId || e.dataTransfer.getData('text/plain');
+      setDraggedCourseId(null);
+      setDragOverSemester(null);
+      setSwapTargetCourseId(null);
+      if (sourceId) {
+        handleMoveCourseToSemester(sourceId, semester);
+      }
+    },
+    [draggedCourseId, handleMoveCourseToSemester]
+  );
 
   const applyCourseStatus = useCallback(
     (courseId: string, nextStatus: 'approved' | 'in_progress' | 'pending') => {
@@ -506,6 +830,8 @@ export const App: React.FC = () => {
               parsed.customOverrides && typeof parsed.customOverrides === 'object'
                 ? parsed.customOverrides
                 : {},
+            customSemesters: sanitizeCustomSemesters(parsed.customSemesters, validIds),
+            customOrder: sanitizeCustomOrder(parsed.customOrder, validIds),
             showAllConnections:
               typeof parsed.showAllConnections === 'boolean' ? parsed.showAllConnections : false,
             entryYear:
@@ -529,7 +855,8 @@ export const App: React.FC = () => {
     if (
       state.approvedIds.length === 0 &&
       state.inProgressIds.length === 0 &&
-      Object.keys(state.customOverrides).length === 0
+      Object.keys(state.customOverrides).length === 0 &&
+      !hasCustomLayout
     ) {
       return;
     }
@@ -545,9 +872,9 @@ export const App: React.FC = () => {
       tone: 'info',
       canUndo: true,
     });
-  }, [state, commitState, showToast]);
+  }, [state, hasCustomLayout, commitState, showToast]);
 
-  const activeFocusId = hoveredCourseId ?? selectedCourseId;
+  const activeFocusId = draggedCourseId ? null : hoveredCourseId ?? selectedCourseId;
 
   const activeHighlights = useMemo(() => {
     const roles = new Map<string, HighlightRole>();
@@ -657,81 +984,138 @@ export const App: React.FC = () => {
       />
 
       {/* Main Board */}
-      <main className="flex-1 w-full max-w-[1920px] mx-auto px-4 lg:px-7 py-5">
-        {/* Connection Legend Strip */}
-        <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#5C6778] dark:text-[#98A2B3]">
-          <div className="flex items-center gap-3.5 flex-wrap">
-            <span className="font-semibold text-[#222831] dark:text-[#E5E7EB]">
-              Conexiones al pasar el cursor:
+      <main className="flex-1 w-full max-w-[1920px] mx-auto px-3 sm:px-4 lg:px-7 py-3 lg:py-5">
+        {/* ==================== MOBILE SEMESTER BAR & VIEW SWITCH (< lg) ==================== */}
+        <div className="lg:hidden mb-3 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-[#5C6778] dark:text-[#98A2B3]">
+              Toca un ramo para{' '}
+              {clickMode === 'approve'
+                ? 'aprobarlo'
+                : clickMode === 'in_progress'
+                ? 'marcar cursando'
+                : 'ver detalle'}{' '}
+              · <strong>(i)</strong> para mover o ver requisitos
             </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-3.5 h-0.5 bg-[#1F7A4D] inline-block" />
-              Requisito aprobado
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-3.5 h-0.5 border-b-2 border-dashed border-[#C0811A] inline-block" />
-              Requisito pendiente
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-3.5 h-0.5 bg-[#1B4D89] dark:bg-[#5594E6] inline-block" />
-              Ramo que desbloquea
-            </span>
+            <div className="inline-flex items-center rounded-md border border-[#DCDFE4] dark:border-[#2C323E] bg-white dark:bg-[#191D25] p-0.5 text-[11px] font-semibold shrink-0">
+              <button
+                type="button"
+                onClick={() => setMobileViewMode('list')}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded transition-colors ${
+                  mobileViewMode === 'list'
+                    ? 'bg-[#1E242B] dark:bg-white text-white dark:text-[#14171D]'
+                    : 'text-[#5C6778] dark:text-[#98A2B3]'
+                }`}
+              >
+                <LayoutList className="w-3 h-3" />
+                Lista
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileViewMode('board')}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded transition-colors ${
+                  mobileViewMode === 'board'
+                    ? 'bg-[#1E242B] dark:bg-white text-white dark:text-[#14171D]'
+                    : 'text-[#5C6778] dark:text-[#98A2B3]'
+                }`}
+              >
+                <Columns3 className="w-3 h-3" />
+                Malla
+              </button>
+            </div>
           </div>
-          <div className="hidden md:flex items-center gap-2.5 text-[#7A8494]">
-            <span>Clic izq: Aprobar</span>
-            <span>·</span>
-            <span>Clic der: Cursando</span>
-            <span>·</span>
-            <span>Ícono (i): Detalle</span>
-          </div>
+
+          {hasCustomLayout && (
+            <div className="flex items-center justify-between rounded-md border border-[#1B4D89]/25 bg-[#EEF4FB] dark:bg-[#142236] px-2.5 py-1.5 text-[11px]">
+              <span className="font-semibold text-[#133866] dark:text-[#A9C9F5]">
+                Tienes ramos reubicados en tu malla personalizada
+              </span>
+              <button
+                type="button"
+                onClick={handleResetLayout}
+                className="inline-flex items-center gap-1 font-bold text-[#D32C2C] dark:text-[#F8B4B4] shrink-0"
+              >
+                <RotateCcw className="w-3 h-3" />
+                Restaurar orden
+              </button>
+            </div>
+          )}
+
+          {mobileViewMode === 'list' && (
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+              <button
+                type="button"
+                onClick={() => setMobileSelectedSemester('all')}
+                className={`shrink-0 px-2.5 py-1.5 rounded-md border text-[11px] font-bold transition-colors ${
+                  mobileSelectedSemester === 'all'
+                    ? 'border-[#1E242B] dark:border-white bg-[#1E242B] dark:bg-white text-white dark:text-[#14171D]'
+                    : 'border-[#DCDFE4] dark:border-[#2C323E] bg-white dark:bg-[#191D25] text-[#4B5565] dark:text-[#CBD2DC]'
+                }`}
+              >
+                Todos (I–XI)
+              </button>
+              {Array.from({ length: 11 }, (_, idx) => idx + 1).map((sem) => {
+                const isPC = sem <= 4;
+                const semCourses = coursesBySemester.get(sem) ?? [];
+                const doneCount = semCourses.filter((c) => approvedSet.has(c.id)).length;
+                const isActive = mobileSelectedSemester === sem;
+                return (
+                  <button
+                    key={sem}
+                    type="button"
+                    onClick={() => setMobileSelectedSemester(sem)}
+                    className={`shrink-0 px-2.5 py-1.5 rounded-md border text-[11px] font-bold tabular-nums transition-colors ${
+                      isActive
+                        ? isPC
+                          ? 'border-[#1B4D89] bg-[#1B4D89] text-white'
+                          : 'border-[#D32C2C] bg-[#D32C2C] text-white'
+                        : 'border-[#DCDFE4] dark:border-[#2C323E] bg-white dark:bg-[#191D25] text-[#3B4452] dark:text-[#CBD2DC]'
+                    }`}
+                  >
+                    {SEMESTER_ROMAN[sem]}{' '}
+                    <span
+                      className={
+                        isActive ? 'text-white/80 font-medium' : 'text-[#7A8494] font-medium'
+                      }
+                    >
+                      ({doneCount}/{semCourses.length})
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
-        {/* Scrollable Board with SVG Overlay */}
-        <div
-          ref={boardRef}
-          className="relative overflow-x-auto pb-6 rounded-xl border border-[#E2E4E8] dark:border-[#242934] bg-white dark:bg-[#14171D] p-4 shadow-[0_1px_3px_rgba(16,24,40,0.04)]"
-        >
-          <ConnectionsOverlay
-            containerRef={boardRef}
-            cardRefs={cardRefs}
-            courses={COURSES}
-            graph={graph}
-            activeCourseId={activeFocusId}
-            approvedSet={approvedSet}
-            showAllConnections={state.showAllConnections}
-            layoutVersion={layoutVersion}
-          />
-
-          <div className="relative z-10 flex gap-7 min-w-max">
+        {/* ==================== MOBILE VERTICAL LIST VIEW (< lg & list mode) ==================== */}
+        {mobileViewMode === 'list' && (
+          <div className="lg:hidden space-y-4">
             {stagesOrder.map((stageId) => {
               const stageMeta = STAGE_METADATA[stageId];
               const isPlanComun = stageId === 'plan_comun';
+              const visibleSemesters = stageMeta.semesters.filter(
+                (s) => mobileSelectedSemester === 'all' || mobileSelectedSemester === s
+              );
+              if (visibleSemesters.length === 0) return null;
 
               return (
-                <section key={stageId} className="flex flex-col gap-3">
-                  {/* Stage Header Banner */}
+                <section key={`mobile-${stageId}`} className="space-y-2.5">
                   <div
-                    className={`rounded-lg px-4 py-2 border flex items-center justify-between gap-4 ${
+                    className={`rounded-lg px-3 py-2 border flex items-center justify-between gap-2 ${
                       isPlanComun
                         ? 'border-[#1B4D89]/25 dark:border-[#3B7DD8]/35 bg-[#EEF4FB] dark:bg-[#132033]'
                         : 'border-[#D32C2C]/25 dark:border-[#E04343]/35 bg-[#FCF0F0] dark:bg-[#2B1416]'
                     }`}
                   >
-                    <div className="flex items-center gap-2">
-                      <span
-                        className="w-2.5 h-2.5 rounded-xs shrink-0"
-                        style={{ backgroundColor: stageMeta.accent }}
-                      />
-                      <span
-                        className={`text-xs font-extrabold uppercase tracking-[0.09em] ${
-                          isPlanComun
-                            ? 'text-[#133866] dark:text-[#B4D1F7]'
-                            : 'text-[#9B1C1E] dark:text-[#F8B4B4]'
-                        }`}
-                      >
-                        {stageMeta.label}
-                      </span>
-                    </div>
+                    <span
+                      className={`text-xs font-extrabold uppercase tracking-[0.08em] ${
+                        isPlanComun
+                          ? 'text-[#133866] dark:text-[#B4D1F7]'
+                          : 'text-[#9B1C1E] dark:text-[#F8B4B4]'
+                      }`}
+                    >
+                      {stageMeta.label}
+                    </span>
                     <span
                       className={`tabular-nums text-[11px] font-bold ${
                         isPlanComun
@@ -743,54 +1127,73 @@ export const App: React.FC = () => {
                     </span>
                   </div>
 
-                  {/* Semesters inside Stage */}
-                  <div className="flex gap-3.5 items-start">
-                    {stageMeta.semesters.map((semester) => {
-                      const semCourses = coursesBySemester.get(semester) ?? [];
-                      const semTotalCredits = semCourses.reduce((s, c) => s + c.credits, 0);
-                      const semApprovedCredits = semCourses
-                        .filter((c) => approvedSet.has(c.id))
-                        .reduce((s, c) => s + c.credits, 0);
-                      const allSemApproved =
-                        semCourses.length > 0 && semCourses.every((c) => approvedSet.has(c.id));
+                  {visibleSemesters.map((semester) => {
+                    const semCourses = coursesBySemester.get(semester) ?? [];
+                    const semTotalCredits = semCourses.reduce((s, c) => s + c.credits, 0);
+                    const semApprovedCredits = semCourses
+                      .filter((c) => approvedSet.has(c.id))
+                      .reduce((s, c) => s + c.credits, 0);
+                    const allSemApproved =
+                      semCourses.length > 0 && semCourses.every((c) => approvedSet.has(c.id));
 
-                      return (
-                        <div key={semester} className="w-[170px] shrink-0 flex flex-col gap-2">
-                          {/* Semester Column Header */}
-                          <div
-                            className={`rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-1 ${getSemesterHeaderClasses(
-                              stageId
-                            )}`}
-                          >
-                            <div>
-                              <div className="text-xs font-bold tracking-tight leading-tight">
-                                {SEMESTER_ROMAN[semester]} Semestre
-                              </div>
-                              <div className="tabular-nums text-[10.5px] text-white/85">
-                                {semApprovedCredits}/{semTotalCredits} cr
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => handleToggleSemester(semester)}
-                              title={
-                                allSemApproved
-                                  ? `Desmarcar todo el ${SEMESTER_ROMAN[semester]} Semestre`
-                                  : `Marcar todo el ${SEMESTER_ROMAN[semester]} Semestre como aprobado`
-                              }
-                              className={`p-1 rounded-md transition-colors ${
-                                allSemApproved
-                                  ? 'bg-white text-[#1F7A4D]'
-                                  : 'bg-white/15 text-white hover:bg-white/25'
-                              }`}
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                            </button>
+                    const filteredCourses = semCourses.filter((course) => {
+                      const status = getCourseStatus(
+                        course,
+                        approvedSet,
+                        inProgressSet,
+                        approvedCredits
+                      );
+                      const matchesFilter = statusFilter === 'all' || status === statusFilter;
+                      const matchesText = !normalizedQuery || matchesSearch(course);
+                      return matchesFilter && matchesText;
+                    });
+
+                    if (
+                      filteredCourses.length === 0 &&
+                      (statusFilter !== 'all' || Boolean(normalizedQuery))
+                    ) {
+                      return null;
+                    }
+
+                    return (
+                      <div
+                        key={`mobile-sem-${semester}`}
+                        className="rounded-xl border border-[#E2E4E8] dark:border-[#242934] bg-white dark:bg-[#14171D] overflow-hidden"
+                      >
+                        <div
+                          className={`px-3 py-2 flex items-center justify-between gap-2 ${getSemesterHeaderClasses(
+                            stageId
+                          )}`}
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-bold">
+                              {SEMESTER_ROMAN[semester]} Semestre
+                            </span>
+                            <span className="tabular-nums text-[11px] text-white/85">
+                              {semApprovedCredits}/{semTotalCredits} cr
+                            </span>
                           </div>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleSemester(semester)}
+                            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition-colors ${
+                              allSemApproved
+                                ? 'bg-white text-[#1F7A4D]'
+                                : 'bg-white/15 text-white'
+                            }`}
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            {allSemApproved ? 'Aprobado' : 'Aprobar todo'}
+                          </button>
+                        </div>
 
-                          {/* Course Cards */}
-                          <div className="flex flex-col gap-2">
-                            {semCourses.map((course) => {
+                        <div className="p-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {filteredCourses.length === 0 ? (
+                            <p className="text-xs italic text-[#7A8494] py-2">
+                              Sin ramos asignados en este semestre.
+                            </p>
+                          ) : (
+                            filteredCourses.map((course) => {
                               const status = getCourseStatus(
                                 course,
                                 approvedSet,
@@ -798,18 +1201,6 @@ export const App: React.FC = () => {
                                 approvedCredits
                               );
                               const isSearchHit = matchesSearch(course);
-                              const matchesFilter =
-                                statusFilter === 'all' || status === statusFilter;
-
-                              let highlightRole: HighlightRole =
-                                activeHighlights.get(course.id) ?? 'none';
-
-                              if (!matchesFilter && highlightRole === 'none') {
-                                highlightRole = 'dimmed';
-                              } else if (normalizedQuery && !isSearchHit && highlightRole === 'none') {
-                                highlightRole = 'dimmed';
-                              }
-
                               const immediateUnlockCount =
                                 status === 'available' || status === 'in_progress'
                                   ? getImmediateUnlocksIfApproved(
@@ -820,7 +1211,6 @@ export const App: React.FC = () => {
                                       approvedCredits
                                     ).length
                                   : 0;
-
                               const missingPrereqCount = getMissingPrerequisites(
                                 course,
                                 approvedSet
@@ -828,34 +1218,314 @@ export const App: React.FC = () => {
 
                               return (
                                 <CourseCard
-                                  key={course.id}
+                                  key={`m-${course.id}`}
                                   course={course}
                                   status={status}
-                                  highlightRole={highlightRole}
+                                  highlightRole={
+                                    selectedCourseId === course.id ? 'focused' : 'none'
+                                  }
                                   isSelected={selectedCourseId === course.id}
                                   isSearchMatch={isSearchHit}
                                   isSimulatedUnlock={simulatedUnlocks.has(course.id)}
+                                  isMoved={
+                                    Boolean(state.customSemesters[course.id]) &&
+                                    state.customSemesters[course.id] !== course.semester
+                                  }
+                                  hasPrereqOrderWarning={prereqOrderWarnings.has(course.id)}
                                   immediateUnlockCount={immediateUnlockCount}
                                   missingPrereqCount={missingPrereqCount}
                                   approvedCredits={approvedCredits}
                                   customOverride={state.customOverrides[course.id]}
-                                  registerRef={registerCardRef}
+                                  registerRef={() => {}}
                                   onCardClick={handleCardClick}
                                   onToggleInProgress={handleToggleInProgress}
                                   onOpenDetail={handleOpenDetail}
-                                  onHoverStart={setHoveredCourseId}
-                                  onHoverEnd={() => setHoveredCourseId(null)}
+                                  onHoverStart={handleHoverStart}
+                                  onHoverEnd={handleHoverEnd}
                                 />
                               );
-                            })}
-                          </div>
+                            })
+                          )}
                         </div>
-                      );
-                    })}
-                  </div>
+                      </div>
+                    );
+                  })}
                 </section>
               );
             })}
+          </div>
+        )}
+
+        {/* ==================== DESKTOP 11-COLUMN BOARD (lg+, or mobile when 'board' selected) ==================== */}
+        <div className={mobileViewMode === 'board' ? 'block' : 'hidden lg:block'}>
+          {/* Connection Legend & Drag Hint Strip */}
+          <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#5C6778] dark:text-[#98A2B3]">
+            <div className="flex items-center gap-3.5 flex-wrap">
+              <span className="font-semibold text-[#222831] dark:text-[#E5E7EB]">
+                Conexiones al pasar el cursor:
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-3.5 h-0.5 bg-[#1F7A4D] inline-block" />
+                Requisito aprobado
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-3.5 h-0.5 border-b-2 border-dashed border-[#C0811A] inline-block" />
+                Requisito pendiente
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-3.5 h-0.5 bg-[#1B4D89] dark:bg-[#5594E6] inline-block" />
+                Ramo que desbloquea
+              </span>
+            </div>
+
+            <div className="flex items-center gap-3 flex-wrap">
+              {hasCustomLayout && (
+                <button
+                  type="button"
+                  onClick={handleResetLayout}
+                  className="inline-flex items-center gap-1 rounded-md border border-[#D32C2C]/35 bg-[#FCF0F0] dark:bg-[#2F1618] hover:bg-[#F8DFDF] px-2 py-0.5 text-[11px] font-semibold text-[#9B1C1E] dark:text-[#F8B4B4] transition-colors"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  Restaurar orden oficial
+                </button>
+              )}
+              <div className="hidden md:flex items-center gap-2 text-[#7A8494]">
+                <span>Arrastra un ramo para moverlo o intercambiarlo</span>
+                <span>·</span>
+                <span>Clic der: Cursando</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Scrollable Board with SVG Overlay */}
+          <div
+            ref={boardRef}
+            className="relative overflow-x-auto pb-6 rounded-xl border border-[#E2E4E8] dark:border-[#242934] bg-white dark:bg-[#14171D] p-3 lg:p-4 shadow-[0_1px_3px_rgba(16,24,40,0.04)]"
+          >
+            <ConnectionsOverlay
+              containerRef={boardRef}
+              cardRefs={cardRefs}
+              courses={COURSES}
+              graph={graph}
+              activeCourseId={activeFocusId}
+              approvedSet={approvedSet}
+              showAllConnections={state.showAllConnections}
+              layoutVersion={layoutVersion}
+            />
+
+            <div className="relative z-10 flex gap-7 min-w-max">
+              {stagesOrder.map((stageId) => {
+                const stageMeta = STAGE_METADATA[stageId];
+                const isPlanComun = stageId === 'plan_comun';
+
+                return (
+                  <section key={stageId} className="flex flex-col gap-3">
+                    {/* Stage Header Banner */}
+                    <div
+                      className={`rounded-lg px-4 py-2 border flex items-center justify-between gap-4 ${
+                        isPlanComun
+                          ? 'border-[#1B4D89]/25 dark:border-[#3B7DD8]/35 bg-[#EEF4FB] dark:bg-[#132033]'
+                          : 'border-[#D32C2C]/25 dark:border-[#E04343]/35 bg-[#FCF0F0] dark:bg-[#2B1416]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="w-2.5 h-2.5 rounded-xs shrink-0"
+                          style={{ backgroundColor: stageMeta.accent }}
+                        />
+                        <span
+                          className={`text-xs font-extrabold uppercase tracking-[0.09em] ${
+                            isPlanComun
+                              ? 'text-[#133866] dark:text-[#B4D1F7]'
+                              : 'text-[#9B1C1E] dark:text-[#F8B4B4]'
+                          }`}
+                        >
+                          {stageMeta.label}
+                        </span>
+                      </div>
+                      <span
+                        className={`tabular-nums text-[11px] font-bold ${
+                          isPlanComun
+                            ? 'text-[#1B4D89] dark:text-[#8BBBF5]'
+                            : 'text-[#B82223] dark:text-[#F08A8A]'
+                        }`}
+                      >
+                        {stageCredits[stageId]} / {stageMeta.totalCredits} cr
+                      </span>
+                    </div>
+
+                    {/* Semesters inside Stage (Drop targets!) */}
+                    <div className="flex gap-3.5 items-stretch">
+                      {stageMeta.semesters.map((semester) => {
+                        const semCourses = coursesBySemester.get(semester) ?? [];
+                        const semTotalCredits = semCourses.reduce((s, c) => s + c.credits, 0);
+                        const semApprovedCredits = semCourses
+                          .filter((c) => approvedSet.has(c.id))
+                          .reduce((s, c) => s + c.credits, 0);
+                        const allSemApproved =
+                          semCourses.length > 0 && semCourses.every((c) => approvedSet.has(c.id));
+                        const isDropHighlighted =
+                          draggedCourseId !== null && dragOverSemester === semester;
+
+                        return (
+                          <div
+                            key={semester}
+                            onDragOver={(e) => handleDragOverSemester(semester, e)}
+                            onDragLeave={(e) => {
+                              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                                setDragOverSemester((prev) => (prev === semester ? null : prev));
+                              }
+                            }}
+                            onDrop={(e) => handleDropOnSemester(semester, e)}
+                            className={`w-[170px] shrink-0 flex flex-col gap-2 rounded-xl p-1 -m-1 transition-all ${
+                              isDropHighlighted
+                                ? isPlanComun
+                                  ? 'bg-[#EEF4FB]/85 dark:bg-[#132033]/85 ring-2 ring-dashed ring-[#1B4D89]'
+                                  : 'bg-[#FCF0F0]/85 dark:bg-[#2B1416]/85 ring-2 ring-dashed ring-[#D32C2C]'
+                                : ''
+                            }`}
+                          >
+                            {/* Semester Column Header (also accepts direct drops to move course into this semester) */}
+                            <div
+                              onDragOver={(e) => {
+                                e.stopPropagation();
+                                handleDragOverSemester(semester, e);
+                              }}
+                              onDrop={(e) => {
+                                e.stopPropagation();
+                                handleDropOnSemester(semester, e);
+                              }}
+                              className={`rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-1 transition-all ${getSemesterHeaderClasses(
+                                stageId
+                              )} ${isDropHighlighted ? 'ring-2 ring-white/90 shadow-md' : ''}`}
+                            >
+                              <div>
+                                <div className="text-xs font-bold tracking-tight leading-tight">
+                                  {SEMESTER_ROMAN[semester]} Semestre
+                                </div>
+                                <div className="tabular-nums text-[10.5px] text-white/85">
+                                  {semApprovedCredits}/{semTotalCredits} cr
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleToggleSemester(semester)}
+                                title={
+                                  allSemApproved
+                                    ? `Desmarcar todo el ${SEMESTER_ROMAN[semester]} Semestre`
+                                    : `Marcar todo el ${SEMESTER_ROMAN[semester]} Semestre como aprobado`
+                                }
+                                className={`p-1 rounded-md transition-colors ${
+                                  allSemApproved
+                                    ? 'bg-white text-[#1F7A4D]'
+                                    : 'bg-white/15 text-white hover:bg-white/25'
+                                }`}
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+
+                            {/* Course Cards */}
+                            <div className="flex-1 flex flex-col gap-2 min-h-[120px]">
+                              {semCourses.map((course) => {
+                                const status = getCourseStatus(
+                                  course,
+                                  approvedSet,
+                                  inProgressSet,
+                                  approvedCredits
+                                );
+                                const isSearchHit = matchesSearch(course);
+                                const matchesFilter =
+                                  statusFilter === 'all' || status === statusFilter;
+
+                                let highlightRole: HighlightRole =
+                                  activeHighlights.get(course.id) ?? 'none';
+
+                                if (!matchesFilter && highlightRole === 'none') {
+                                  highlightRole = 'dimmed';
+                                } else if (
+                                  normalizedQuery &&
+                                  !isSearchHit &&
+                                  highlightRole === 'none'
+                                ) {
+                                  highlightRole = 'dimmed';
+                                }
+
+                                const immediateUnlockCount =
+                                  status === 'available' || status === 'in_progress'
+                                    ? getImmediateUnlocksIfApproved(
+                                        course.id,
+                                        COURSES,
+                                        graph,
+                                        approvedSet,
+                                        approvedCredits
+                                      ).length
+                                    : 0;
+
+                                const missingPrereqCount = getMissingPrerequisites(
+                                  course,
+                                  approvedSet
+                                ).length;
+
+                                return (
+                                  <CourseCard
+                                    key={course.id}
+                                    course={course}
+                                    status={status}
+                                    highlightRole={highlightRole}
+                                    isSelected={selectedCourseId === course.id}
+                                    isSearchMatch={isSearchHit}
+                                    isSimulatedUnlock={simulatedUnlocks.has(course.id)}
+                                    isMoved={
+                                      Boolean(state.customSemesters[course.id]) &&
+                                      state.customSemesters[course.id] !== course.semester
+                                    }
+                                    hasPrereqOrderWarning={prereqOrderWarnings.has(course.id)}
+                                    isDragging={draggedCourseId === course.id}
+                                    isSwapTarget={swapTargetCourseId === course.id}
+                                    enableDrag={true}
+                                    immediateUnlockCount={immediateUnlockCount}
+                                    missingPrereqCount={missingPrereqCount}
+                                    approvedCredits={approvedCredits}
+                                    customOverride={state.customOverrides[course.id]}
+                                    registerRef={registerCardRef}
+                                    onCardClick={handleCardClick}
+                                    onToggleInProgress={handleToggleInProgress}
+                                    onOpenDetail={handleOpenDetail}
+                                    onHoverStart={handleHoverStart}
+                                    onHoverEnd={handleHoverEnd}
+                                    onDragStart={handleDragStart}
+                                    onDragEnd={handleDragEnd}
+                                    onDragOverCard={handleDragOverCard}
+                                    onDragLeaveCard={handleDragLeaveCard}
+                                    onDropOnCard={handleDropOnCard}
+                                  />
+                                );
+                              })}
+
+                              {/* Visual Drop Zone Hint while dragging */}
+                              {draggedCourseId && (
+                                <div
+                                  className={`mt-auto rounded-lg border-2 border-dashed py-2.5 text-center text-[10.5px] font-semibold transition-colors ${
+                                    isDropHighlighted
+                                      ? isPlanComun
+                                        ? 'border-[#1B4D89] bg-[#DCE8F7]/60 dark:bg-[#1B3352]/60 text-[#133866] dark:text-[#C5DCFA]'
+                                        : 'border-[#D32C2C] bg-[#F8DFDF]/60 dark:bg-[#4A1C1F]/60 text-[#9B1C1E] dark:text-[#FCD1D1]'
+                                      : 'border-[#DCDFE4] dark:border-[#2C323E] text-[#8A94A6]'
+                                  }`}
+                                >
+                                  Soltar en Sem {SEMESTER_ROMAN[semester]}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                );
+              })}
+            </div>
           </div>
         </div>
 
@@ -890,11 +1560,13 @@ export const App: React.FC = () => {
         creditsPerSemester={state.creditsPerSemester}
         baseProjection={graduationProjection}
         customOverrides={state.customOverrides}
+        assignedSemester={selectedCourse ? getEffectiveSemester(selectedCourse.id) : 1}
         onClose={() => setSelectedCourseId(null)}
         onSelectCourse={(id) => setSelectedCourseId(id)}
         onSetStatus={applyCourseStatus}
         onApproveWithAncestors={handleApproveWithAncestors}
         onUpdateCustomOverride={handleUpdateCustomOverride}
+        onMoveCourseToSemester={handleMoveCourseToSemester}
       />
 
       {/* Semester-by-Semester Roadmap & Failure Simulator Modal */}
@@ -921,7 +1593,7 @@ export const App: React.FC = () => {
 
       {/* Editorial Toast Notification */}
       {toast && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 w-[92vw] max-w-lg">
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 w-[94vw] max-w-lg">
           <div
             className={`rounded-lg border shadow-xl px-4 py-3 flex items-center justify-between gap-3 ${
               toast.tone === 'success'
