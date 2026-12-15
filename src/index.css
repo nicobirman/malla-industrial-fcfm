@@ -1,0 +1,60 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+
+  /* Official DII FCFM U. de Chile Palette */
+  --color-dii-red: #D32C2C;
+  --color-dii-red-bright: #E02627;
+  --color-dii-red-deep: #9B1C1E;
+  --color-fcfm-blue: #1B4D89;
+  --color-fcfm-blue-deep: #133866;
+  --color-dii-slate: #5C6778;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: rgba(92, 103, 120, 0.32);
+    border-radius: 4px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(92, 103, 120, 0.58);
+  }
+}
+
+.tabular-nums,
+.font-mono {
+  font-variant-numeric: tabular-nums;
+}
+
+.course-card {
+  transition:
+    transform 140ms ease,
+    box-shadow 140ms ease,
+    opacity 150ms ease,
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+
+.course-card:hover {
+  transform: translateY(-1px);
+}
