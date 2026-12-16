@@ -26,12 +26,13 @@ interface RoadmapModalProps {
   creditsPerSemester: number;
   baseProjection: GraduationProjection;
   customOverrides: Record<string, CustomCourseOverride>;
+  customSemesters: Record<string, number>;
   onEntryYearChange: (year: number) => void;
   onCreditsPerSemesterChange: (cr: number) => void;
 }
 
 const ENTRY_YEARS = [2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026, 2027];
-const LOAD_OPTIONS = [18, 24, 30, 36, 42];
+const LOAD_OPTIONS = [18, 24, 30, 33, 36, 42];
 
 function formatYears(value: number): string {
   return value.toFixed(1).replace('.', ',');
@@ -47,6 +48,7 @@ export const RoadmapModal: React.FC<RoadmapModalProps> = ({
   creditsPerSemester,
   baseProjection,
   customOverrides,
+  customSemesters,
   onEntryYearChange,
   onCreditsPerSemesterChange,
 }) => {
@@ -64,6 +66,7 @@ export const RoadmapModal: React.FC<RoadmapModalProps> = ({
       entryYear,
       creditsPerSemester,
       {
+        customSemesters,
         simulatedFailedIds: failedSet,
         computeCriticalSet: false,
       }
@@ -76,6 +79,7 @@ export const RoadmapModal: React.FC<RoadmapModalProps> = ({
     inProgressSet,
     entryYear,
     creditsPerSemester,
+    customSemesters,
     failedSet,
   ]);
 
@@ -326,6 +330,12 @@ export const RoadmapModal: React.FC<RoadmapModalProps> = ({
                           {sem.totalCredits} cr
                         </span>
                       </div>
+
+                      {sem.note && (
+                        <p className="text-[10.5px] leading-snug text-[#1B4D89] dark:text-[#9BC4F5] bg-[#EEF4FB] dark:bg-[#132033] rounded px-2 py-1">
+                          {sem.note}
+                        </p>
+                      )}
 
                       {sem.courses.length === 0 ? (
                         <p className="text-[11px] italic text-[#7A8494] py-2">

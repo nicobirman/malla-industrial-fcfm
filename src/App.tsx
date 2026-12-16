@@ -293,9 +293,17 @@ export const App: React.FC = () => {
         inProgressSet,
         state.entryYear,
         state.creditsPerSemester,
-        { computeCriticalSet: true }
+        { customSemesters: state.customSemesters, computeCriticalSet: true }
       ),
-    [effectiveCourses, graph, approvedSet, inProgressSet, state.entryYear, state.creditsPerSemester]
+    [
+      effectiveCourses,
+      graph,
+      approvedSet,
+      inProgressSet,
+      state.entryYear,
+      state.creditsPerSemester,
+      state.customSemesters,
+    ]
   );
 
   // Courses grouped by effective semester and custom slot order
@@ -1571,6 +1579,7 @@ export const App: React.FC = () => {
         creditsPerSemester={state.creditsPerSemester}
         baseProjection={graduationProjection}
         customOverrides={state.customOverrides}
+        customSemesters={state.customSemesters}
         assignedSemester={selectedCourse ? getEffectiveSemester(selectedCourse.id) : 1}
         onClose={() => setSelectedCourseId(null)}
         onSelectCourse={(id) => setSelectedCourseId(id)}
@@ -1591,6 +1600,7 @@ export const App: React.FC = () => {
         creditsPerSemester={state.creditsPerSemester}
         baseProjection={graduationProjection}
         customOverrides={state.customOverrides}
+        customSemesters={state.customSemesters}
         onEntryYearChange={(year) =>
           setState((prev) => ({ ...prev, entryYear: year }))
         }

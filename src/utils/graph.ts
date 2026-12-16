@@ -172,6 +172,7 @@ export interface PlannedSemester {
   isCurrentInProgress: boolean;
   courses: Course[];
   totalCredits: number;
+  note?: string;
 }
 
 export interface GraduationProjection {
@@ -200,27 +201,38 @@ export interface CourseFailureImpact {
   blockedCourses: Course[];
 }
 
-function getDownstreamChainLength(
+function getRemainingChainLength(
   courseId: string,
   graph: CourseGraphIndex,
+  approvedSet: Set<string>,
   memo: Map<string, number>
 ): number {
+  if (approvedSet.has(courseId)) return 0;
   const cached = memo.get(courseId);
   if (cached !== undefined) return cached;
   const deps = graph.directDependents.get(courseId) ?? [];
   let maxChild = 0;
   for (const d of deps) {
-    maxChild = Math.max(maxChild, getDownstreamChainLength(d, graph, memo));
+    if (!approvedSet.has(d)) {
+      maxChild = Math.max(maxChild, getRemainingChainLength(d, graph, approvedSet, memo));
+    }
   }
-  const len = 1 + maxChild;
+  // IN4191 is taken in summer right after prerequisites, so it adds 0 regular semester steps if other courses run alongside
+  const selfWeight = courseId === 'IN4191' ? 0 : 1;
+  const len = selfWeight + maxChild;
   memo.set(courseId, len);
   return len;
 }
 
 /**
  * Simulates the remaining degree semester-by-semester (1 semestre = 0,5 años) using
- * critical-path priority scheduling, respecting prerequisites, CR300, IN4191 summer practice,
- * active `inProgressSet` courses, and optional `simulatedFailedIds` (courses failed/delayed by 1 semester).
+ * curriculum-ordered critical-path scheduling, respecting:
+ * - Prerequisites & CR300
+ * - User's custom semester placement (`customSemesters`)
+ * - IN4191 summer practice (7 cr outside regular 30 cr cap)
+ * - Smart bin-packing: avoids wasting 3-credit slots (e.g., pairs two 3-cr courses, and allows
+ *   one 3-cr Formación Integral to flex a 30-cr semester to 33 cr when doing so saves an entire extra semester)
+ * - Active `inProgressSet` courses and optional `simulatedFailedIds`
  */
 export function simulateAcademicRoadmap(
   courses: Course[],
@@ -230,6 +242,7 @@ export function simulateAcademicRoadmap(
   entryYear: number,
   creditsPerSemester: number,
   options?: {
+    customSemesters?: Record<string, number>;
     simulatedFailedIds?: Set<string>;
     referenceDate?: Date;
     computeCriticalSet?: boolean;
@@ -239,7 +252,10 @@ export function simulateAcademicRoadmap(
   const nominalYears = 5.5; // 11 * 0.5
   const referenceDate = options?.referenceDate ?? new Date();
   const failedSet = options?.simulatedFailedIds ?? new Set<string>();
+  const customSemesters = options?.customSemesters ?? {};
   const safeLoad = Math.max(12, creditsPerSemester);
+
+  const getEffSem = (c: Course): number => customSemesters[c.id] ?? c.semester;
 
   const approvedCredits = computeApprovedCredits(courses, approvedSet);
   const regularApprovedCredits =
@@ -261,11 +277,9 @@ export function simulateAcademicRoadmap(
   const entrySemIndex = entryYear * 2; // Otoño of entryYear
 
   const hasActiveInProgress = Array.from(inProgressSet).some((id) => !approvedSet.has(id));
-  // If student has courses marked as "Cursando", step 1 starts at current term (or entry term if future);
-  // otherwise step 1 is the next upcoming semester.
   const firstPlannedTermIndex = hasActiveInProgress
     ? Math.max(currentSemIndex, entrySemIndex)
-    : Math.max(currentSemIndex + 1, entrySemIndex + Math.floor(completedSemestersEquiv));
+    : Math.max(currentSemIndex + 1, entrySemIndex + Math.round(completedSemestersEquiv));
 
   const remainingCourses = courses.filter((c) => !approvedSet.has(c.id));
 
@@ -290,11 +304,23 @@ export function simulateAcademicRoadmap(
     };
   }
 
-  // Precompute downstream chain lengths for critical-path priority
-  const chainMemo = new Map<string, number>();
-  for (const c of courses) {
-    getDownstreamChainLength(c.id, graph, chainMemo);
-  }
+  // Determine whether allowing a single +3 cr flex for a pending 3-credit Formación Integral
+  // avoids forcing a whole extra 0.5-year semester solely for 3 leftover credits (e.g. 153 cr at 30 cr/sem).
+  const remainingRegularCreditsTotal = remainingCourses
+    .filter((c) => c.id !== 'IN4191')
+    .reduce((sum, c) => sum + c.credits, 0);
+  const hasUnapproved3CrFI = remainingCourses.some(
+    (c) => c.category === 'formacion_integral' && c.credits <= 3 && !inProgressSet.has(c.id)
+  );
+  const remainderOverLoad = remainingRegularCreditsTotal % safeLoad;
+  // Only flex by +3 cr when at standard load (>= 30) and leftover is strictly 1..3 cr with a pending FI <= 3 cr
+  let flex3CrAvailable =
+    safeLoad >= 30 &&
+    safeLoad < 42 &&
+    hasUnapproved3CrFI &&
+    remainderOverLoad > 0 &&
+    remainderOverLoad <= 3 &&
+    remainingRegularCreditsTotal > safeLoad;
 
   const simApproved = new Set<string>(approvedSet);
   let simCredits = approvedCredits;
@@ -305,7 +331,7 @@ export function simulateAcademicRoadmap(
   if (hasActiveInProgress) {
     const activeCourses = courses
       .filter((c) => inProgressSet.has(c.id) && !simApproved.has(c.id))
-      .sort((a, b) => a.semester - b.semester);
+      .sort((a, b) => getEffSem(a) - getEffSem(b));
 
     const stepTotalCredits = activeCourses.reduce((s, c) => s + c.credits, 0);
     const term: 'Otoño' | 'Primavera' = termCursor % 2 === 0 ? 'Otoño' : 'Primavera';
@@ -322,7 +348,6 @@ export function simulateAcademicRoadmap(
       totalCredits: stepTotalCredits,
     });
 
-    // Courses in Cursando that are NOT simulated as failed get approved after this semester
     for (const c of activeCourses) {
       if (!failedSet.has(c.id)) {
         simApproved.add(c.id);
@@ -332,7 +357,7 @@ export function simulateAcademicRoadmap(
     termCursor++;
   }
 
-  // Subsequent semesters: critical-path greedy packing
+  // Subsequent semesters: curriculum-faithful critical-path packing
   const MAX_SEMESTERS = 24;
   let stepCounter = 0;
 
@@ -341,52 +366,125 @@ export function simulateAcademicRoadmap(
     const unapproved = courses.filter((c) => !simApproved.has(c.id));
     if (unapproved.length === 0) break;
 
-    // Eligible courses whose prerequisites & CR300 are satisfied right now
-    let eligible = unapproved.filter((c) => isCourseUnlocked(c, simApproved, simCredits));
-
-    // Safety guard if circular or unfulfillable state
+    const eligible = unapproved.filter((c) => isCourseUnlocked(c, simApproved, simCredits));
     if (eligible.length === 0) break;
 
-    // Sort by:
-    // 1. Official curriculum semester early-bias combined with longest downstream critical path
-    // 2. Direct dependents count
-    // 3. Credits
-    eligible = eligible.sort((a, b) => {
-      // In step 1 (when no active Cursando), ensure any simulated failed eligible course is actually attempted in step 1
+    // Recompute remaining chain length dynamically from current unapproved set
+    const chainMemo = new Map<string, number>();
+    let maxRemainingChain = 1;
+    for (const c of unapproved) {
+      const len = getRemainingChainLength(c.id, graph, simApproved, chainMemo);
+      if (len > maxRemainingChain) maxRemainingChain = len;
+    }
+
+    const remRegCredits = unapproved
+      .filter((c) => c.id !== 'IN4191')
+      .reduce((s, c) => s + c.credits, 0);
+    const estRemainingSems = Math.max(1, Math.ceil(remRegCredits / safeLoad));
+
+    // Sort eligible courses:
+    // 1. In step 1 (without Cursando), ensure simulated failed courses are attempted in step 1
+    // 2. Truly urgent critical-path courses (chain length >= estimated remaining semesters) go first!
+    // 3. Otherwise, respect the user's effective curriculum semester (`customSemesters` or official `semester`)
+    //    so Sem VII comes before Sem VIII, Sem VIII before Sem IX, etc.!
+    // 4. Tiebreak by longer downstream chain, then more direct dependents, then credits desc
+    const sorted = [...eligible].sort((a, b) => {
       if (!hasActiveInProgress && stepCounter === 1) {
         const failA = failedSet.has(a.id) ? 1 : 0;
         const failB = failedSet.has(b.id) ? 1 : 0;
         if (failB !== failA) return failB - failA;
       }
+
       const chainA = chainMemo.get(a.id) ?? 1;
       const chainB = chainMemo.get(b.id) ?? 1;
-      const scoreA = chainA * 3 - a.semester;
-      const scoreB = chainB * 3 - b.semester;
-      if (scoreB !== scoreA) return scoreB - scoreA;
-      if (a.semester !== b.semester) return a.semester - b.semester;
-      const depA = (graph.directDependents.get(a.id) ?? []).length;
-      const depB = (graph.directDependents.get(b.id) ?? []).length;
+      const urgentA = chainA >= estRemainingSems && chainA >= 2 ? 1 : 0;
+      const urgentB = chainB >= estRemainingSems && chainB >= 2 ? 1 : 0;
+      if (urgentB !== urgentA) return urgentB - urgentA;
+
+      const semA = getEffSem(a);
+      const semB = getEffSem(b);
+      if (semA !== semB) return semA - semB;
+
+      if (chainB !== chainA) return chainB - chainA;
+
+      const depA = (graph.directDependents.get(a.id) ?? []).filter((d) => !simApproved.has(d)).length;
+      const depB = (graph.directDependents.get(b.id) ?? []).filter((d) => !simApproved.has(d)).length;
       if (depB !== depA) return depB - depA;
+
       return b.credits - a.credits;
     });
 
     const picked: Course[] = [];
+    const pickedIds = new Set<string>();
     let regularCreditsUsed = 0;
+    let stepNote: string | undefined;
 
-    for (const c of eligible) {
-      // IN4191 (7 cr) is a summer practice: doesn't consume the regular semester credit cap
-      if (c.id === 'IN4191') {
-        picked.push(c);
-        continue;
-      }
-      // 0-credit English exams always fit alongside regular load
-      if (c.credits === 0) {
-        picked.push(c);
-        continue;
-      }
+    // Special check: if only IN6193(15) + IN6192(15) + 0-cr exams are left and both are eligible, pack them together
+    const regularCandidates = sorted.filter((c) => c.id !== 'IN4191' && c.credits > 0);
+    const freeCandidates = sorted.filter((c) => c.id === 'IN4191' || c.credits === 0);
+
+    // Defer a lonely <=3 cr Formación Integral until after packing regular 6-cr courses,
+    // so we either fill safeLoad cleanly (30/30) or add the 3-cr FI on top via flex3CrAvailable (33 cr).
+    const available3Cr = regularCandidates.filter((c) => c.credits <= 3);
+    const deferSingleFI =
+      available3Cr.length === 1 &&
+      available3Cr[0].category === 'formacion_integral' &&
+      regularCandidates.filter((c) => c.credits === 6).length * 6 >= safeLoad;
+
+    const orderedCandidates = deferSingleFI
+      ? [
+          ...regularCandidates.filter((c) => c.id !== available3Cr[0].id),
+          available3Cr[0],
+        ]
+      : regularCandidates;
+
+    for (const c of orderedCandidates) {
       if (regularCreditsUsed + c.credits <= safeLoad || picked.length === 0) {
         picked.push(c);
+        pickedIds.add(c.id);
         regularCreditsUsed += c.credits;
+      }
+    }
+
+    // Apply single +3 cr Formación Integral flex if we still have room to absorb an unpicked <=3 cr FI
+    // to prevent adding an entire extra 0.5-year semester solely for 3 leftover credits.
+    if (flex3CrAvailable) {
+      const fiFlexCandidate = orderedCandidates.find(
+        (c) =>
+          !pickedIds.has(c.id) &&
+          c.category === 'formacion_integral' &&
+          c.credits <= 3 &&
+          regularCreditsUsed + c.credits <= safeLoad + 3
+      );
+      if (fiFlexCandidate) {
+        picked.push(fiFlexCandidate);
+        pickedIds.add(fiFlexCandidate.id);
+        regularCreditsUsed += fiFlexCandidate.credits;
+        flex3CrAvailable = false;
+        stepNote = `Incluye ${fiFlexCandidate.code} (${fiFlexCandidate.credits} cr) para no atrasar 1 semestre por ${fiFlexCandidate.credits} cr`;
+      }
+    }
+
+    // Add summer practice IN4191 & 0-cr English exams (only place EI1090 / EI2090 at or after their effective semester step)
+    const maxPickedEffSem = picked.reduce((m, c) => Math.max(m, getEffSem(c)), 0);
+    for (const c of freeCandidates) {
+      if (c.id === 'IN4191') {
+        picked.push(c);
+        pickedIds.add(c.id);
+      } else if (c.credits === 0) {
+        // Place 0-cr English exams around their nominal semester (or in the last semester)
+        if (getEffSem(c) <= maxPickedEffSem || regularCandidates.length <= picked.length) {
+          picked.push(c);
+          pickedIds.add(c.id);
+        }
+      }
+    }
+
+    // If only 0-cr courses remained in the entire degree
+    if (picked.length === 0 && freeCandidates.length > 0) {
+      for (const c of freeCandidates) {
+        picked.push(c);
+        pickedIds.add(c.id);
       }
     }
 
@@ -403,9 +501,9 @@ export function simulateAcademicRoadmap(
       isCurrentInProgress: false,
       courses: picked,
       totalCredits: totalStepCredits,
+      note: stepNote,
     });
 
-    // Courses attempted in step 1 that are in failedSet are NOT approved (they consumed the semester slot and must be retaken)
     for (const c of picked) {
       if (!hasActiveInProgress && stepCounter === 1 && failedSet.has(c.id)) {
         continue;
@@ -435,8 +533,6 @@ export function simulateAcademicRoadmap(
     Math.round((totalDurationYears - nominalYears) * 10) / 10
   );
 
-  // Optionally identify which courses in the very first upcoming/current semester are "critical"
-  // (failing them increases remainingSemesters by >= 1, i.e., >= +0.5 years).
   const criticalCourseIds = new Set<string>();
   if (options?.computeCriticalSet && roadmap.length > 0) {
     const firstStepCourses = roadmap[0].courses;
@@ -450,6 +546,7 @@ export function simulateAcademicRoadmap(
         entryYear,
         creditsPerSemester,
         {
+          customSemesters,
           simulatedFailedIds: new Set([c.id]),
           referenceDate,
           computeCriticalSet: false,
@@ -479,11 +576,6 @@ export function simulateAcademicRoadmap(
   };
 }
 
-/**
- * Evaluates the exact impact of failing / postponing a specific course by 1 semester:
- * - Extra semesters & years (0.5 years per semester) added to graduation
- * - Which courses would be blocked for the following semester
- */
 export function simulateCourseFailureImpact(
   courseId: string,
   courses: Course[],
@@ -492,7 +584,8 @@ export function simulateCourseFailureImpact(
   inProgressSet: Set<string>,
   entryYear: number,
   creditsPerSemester: number,
-  baseProjection: GraduationProjection
+  baseProjection: GraduationProjection,
+  customSemesters?: Record<string, number>
 ): CourseFailureImpact {
   const failSim = simulateAcademicRoadmap(
     courses,
@@ -502,6 +595,7 @@ export function simulateCourseFailureImpact(
     entryYear,
     creditsPerSemester,
     {
+      customSemesters,
       simulatedFailedIds: new Set([courseId]),
       computeCriticalSet: false,
     }
@@ -513,7 +607,6 @@ export function simulateCourseFailureImpact(
   );
   const delayYears = delaySemesters * 0.5;
 
-  // Courses directly unlocked by this course that are not yet approved
   const blockedCourses = (graph.directDependents.get(courseId) ?? [])
     .filter((id) => !approvedSet.has(id))
     .map((id) => graph.byId.get(id))

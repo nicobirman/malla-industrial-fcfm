@@ -41,6 +41,7 @@ interface CourseDetailDrawerProps {
   creditsPerSemester: number;
   baseProjection: GraduationProjection;
   customOverrides: Record<string, CustomCourseOverride>;
+  customSemesters: Record<string, number>;
   assignedSemester: number;
   onClose: () => void;
   onSelectCourse: (id: string) => void;
@@ -65,6 +66,7 @@ export const CourseDetailDrawer: React.FC<CourseDetailDrawerProps> = ({
   creditsPerSemester,
   baseProjection,
   customOverrides,
+  customSemesters,
   assignedSemester,
   onClose,
   onSelectCourse,
@@ -83,7 +85,8 @@ export const CourseDetailDrawer: React.FC<CourseDetailDrawerProps> = ({
       inProgressSet,
       entryYear,
       creditsPerSemester,
-      baseProjection
+      baseProjection,
+      customSemesters
     );
   }, [
     course,
@@ -94,6 +97,7 @@ export const CourseDetailDrawer: React.FC<CourseDetailDrawerProps> = ({
     entryYear,
     creditsPerSemester,
     baseProjection,
+    customSemesters,
   ]);
 
   if (!course || !status) return null;

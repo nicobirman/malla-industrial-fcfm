@@ -58,7 +58,7 @@ interface StatsHeaderProps {
 }
 
 const ENTRY_YEARS = [2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026, 2027];
-const LOAD_OPTIONS = [18, 24, 30, 36, 42];
+const LOAD_OPTIONS = [18, 24, 30, 33, 36, 42];
 
 function formatYears(value: number): string {
   return value.toFixed(1).replace('.', ',');
