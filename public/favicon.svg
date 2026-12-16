@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <clipPath id="r">
+      <rect width="64" height="64" rx="14" ry="14" />
+    </clipPath>
+  </defs>
+  <g clip-path="url(#r)">
+    <!-- Official DII Crimson background -->
+    <rect width="64" height="64" fill="#D32C2C" />
+    <!-- Subtle bottom FCFM Blue accent stripe -->
+    <rect y="54" width="64" height="10" fill="#1B4D89" />
+    <!-- Bold crisp DII monogram -->
+    <text
+      x="32"
+      y="37"
+      text-anchor="middle"
+      font-family="'IBM Plex Sans', 'Segoe UI', Arial, sans-serif"
+      font-weight="800"
+      font-size="25"
+      letter-spacing="-0.8"
+      fill="#FFFFFF"
+    >DII</text>
+  </g>
+</svg>
