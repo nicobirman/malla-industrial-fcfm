@@ -9,6 +9,7 @@ import {
   Clock,
   Download,
   GitBranch,
+  HelpCircle,
   Moon,
   RotateCcw,
   Search,
@@ -52,6 +53,7 @@ interface StatsHeaderProps {
   onClearInProgress: () => void;
   onOpenRoadmap: () => void;
   onOpenGuide: () => void;
+  onOpenTutorial: () => void;
   onExportJson: () => void;
   onImportJson: (file: File) => void;
   onResetAll: () => void;
@@ -91,6 +93,7 @@ export const StatsHeader: React.FC<StatsHeaderProps> = ({
   onClearInProgress,
   onOpenRoadmap,
   onOpenGuide,
+  onOpenTutorial,
   onExportJson,
   onImportJson,
   onResetAll,
@@ -134,10 +137,20 @@ export const StatsHeader: React.FC<StatsHeaderProps> = ({
             />
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div data-tour="top-utilities" className="flex items-center gap-1.5 shrink-0">
             <span className="rounded-md bg-[#FCF0F0] dark:bg-[#2F1618] border border-[#D32C2C]/25 px-2 py-1 text-[11px] font-bold tabular-nums text-[#9B1C1E] dark:text-[#F8B4B4]">
               {approvedCredits}/{TOTAL_DEGREE_CREDITS} cr · {progressPct}%
             </span>
+
+            <button
+              type="button"
+              onClick={onOpenTutorial}
+              aria-label="Abrir tutorial de uso"
+              className="inline-flex items-center gap-1 rounded-md bg-[#7C3AED] hover:bg-[#6D28D9] px-2 py-1.5 text-[11px] font-bold text-white transition-colors"
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+              <span className="hidden xs:inline">Tutorial</span>
+            </button>
 
             <button
               type="button"
@@ -169,7 +182,7 @@ export const StatsHeader: React.FC<StatsHeaderProps> = ({
       {/* ==================== MOBILE NON-STICKY DASHBOARD & CONTROLS (< lg) ==================== */}
       <div className="lg:hidden bg-white dark:bg-[#14171D] border-b border-[#E3E5E8] dark:border-[#262B35] px-3 py-2.5 space-y-2.5">
         {/* Progress bar + compact stage summary */}
-        <div className="space-y-2">
+        <div data-tour="progress-bar" className="space-y-2">
           <div className="h-1.5 rounded-full bg-[#E5E7EB] dark:bg-[#2A303C] overflow-hidden flex">
             <div
               className="h-full bg-[#D32C2C] dark:bg-[#E04343] transition-all duration-300"
@@ -227,7 +240,7 @@ export const StatsHeader: React.FC<StatsHeaderProps> = ({
         </div>
 
         {/* Compact Graduation Strip on Mobile */}
-        <div className="rounded-lg border border-[#E3E5E8] dark:border-[#262B35] bg-[#FAFAFA] dark:bg-[#191D25] p-2.5 space-y-2 text-xs">
+        <div data-tour="graduation-bar" className="rounded-lg border border-[#E3E5E8] dark:border-[#262B35] bg-[#FAFAFA] dark:bg-[#191D25] p-2.5 space-y-2 text-xs">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-1.5 tabular-nums">
               <Calendar className="w-3.5 h-3.5 text-[#D32C2C] dark:text-[#F06565] shrink-0" />
@@ -292,7 +305,15 @@ export const StatsHeader: React.FC<StatsHeaderProps> = ({
               </div>
 
               {/* Extra utilities */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                <button
+                  type="button"
+                  onClick={onOpenTutorial}
+                  className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1.5 rounded-md bg-[#7C3AED] hover:bg-[#6D28D9] px-2.5 py-1.5 text-xs font-bold text-white"
+                >
+                  <HelpCircle className="w-3.5 h-3.5" />
+                  Tutorial de uso
+                </button>
                 <button
                   type="button"
                   onClick={onOpenGuide}
@@ -365,7 +386,7 @@ export const StatsHeader: React.FC<StatsHeaderProps> = ({
         )}
 
         {/* Mobile Search + Scrollable Filter Pills + Click Mode */}
-        <div className="space-y-2">
+        <div data-tour="controls-bar" className="space-y-2">
           <div className="flex items-center gap-2">
             <div className="relative flex-1">
               <Search className="w-3.5 h-3.5 text-[#7A8494] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -464,13 +485,18 @@ export const StatsHeader: React.FC<StatsHeaderProps> = ({
                 <h1 className="text-[14px] font-bold tracking-tight text-[#1E242B] dark:text-[#F3F4F6] leading-tight">
                   Malla Curricular Interactiva
                 </h1>
-                <p className="text-[11.5px] text-[#5C6778] dark:text-[#9AA3B2] mt-0.5">
-                  Haz clic para aprobar ramos · Pasa el cursor para ver prerrequisitos y desbloqueos
-                </p>
+                <button
+                  type="button"
+                  onClick={onOpenTutorial}
+                  className="mt-1 inline-flex items-center gap-1.5 rounded-md bg-[#7C3AED] hover:bg-[#6D28D9] px-2.5 py-0.5 text-[11.5px] font-bold text-white shadow-2xs transition-colors"
+                >
+                  <HelpCircle className="w-3.5 h-3.5" />
+                  Tutorial de uso
+                </button>
               </div>
             </div>
 
-            <div className="flex items-center gap-2 flex-wrap">
+            <div data-tour="top-utilities" className="flex items-center gap-2 flex-wrap">
               <button
                 type="button"
                 onClick={onOpenGuide}
@@ -552,7 +578,7 @@ export const StatsHeader: React.FC<StatsHeaderProps> = ({
           </div>
 
           {/* Middle Row: Progress + Stage Counters */}
-          <div className="grid grid-cols-12 gap-2 items-stretch">
+          <div data-tour="progress-bar" className="grid grid-cols-12 gap-2 items-stretch">
             <div className="col-span-4 rounded-lg border border-[#E3E5E8] dark:border-[#262B35] bg-[#FAFAFA] dark:bg-[#191D25] px-3 py-1.5 flex flex-col justify-center">
               <div className="flex items-baseline justify-between gap-2 text-xs">
                 <span className="font-bold text-[#222831] dark:text-[#F0F2F5]">
@@ -638,7 +664,7 @@ export const StatsHeader: React.FC<StatsHeaderProps> = ({
           </div>
 
           {/* Dedicated Slim Bar: Graduation, 0.5-Year Counter & Semester Roadmap Button */}
-          <div className="rounded-lg border border-[#E3E5E8] dark:border-[#262B35] bg-[#FAFAFA] dark:bg-[#191D25] px-3 py-1.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div data-tour="graduation-bar" className="rounded-lg border border-[#E3E5E8] dark:border-[#262B35] bg-[#FAFAFA] dark:bg-[#191D25] px-3 py-1.5 flex flex-wrap items-center justify-between gap-3 text-xs">
             <div className="flex items-center gap-3 flex-wrap">
               <div className="flex items-center gap-1.5">
                 <Calendar className="w-3.5 h-3.5 text-[#D32C2C] dark:text-[#F06565] shrink-0" />
@@ -772,7 +798,7 @@ export const StatsHeader: React.FC<StatsHeaderProps> = ({
           )}
 
           {/* Controls Row */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div data-tour="controls-bar" className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 flex-wrap flex-1 min-w-[260px]">
               <div className="relative flex-1 max-w-xs min-w-[200px]">
                 <Search className="w-3.5 h-3.5 text-[#7A8494] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -821,7 +847,7 @@ export const StatsHeader: React.FC<StatsHeaderProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-2 flex-wrap">
+            <div data-tour="top-utilities" className="flex items-center gap-2 flex-wrap">
               <div
                 className="inline-flex items-center rounded-md border border-[#DCDFE4] dark:border-[#2C323E] bg-[#F3F4F6] dark:bg-[#0F1115] p-0.5 text-[11px] font-semibold"
                 title="Acción al hacer clic izquierdo sobre un ramo"

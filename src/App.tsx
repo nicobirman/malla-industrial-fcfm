@@ -14,6 +14,7 @@ import { CourseCard, type HighlightRole } from './components/CourseCard';
 import { CourseDetailDrawer } from './components/CourseDetailDrawer';
 import { DiiGuideModal } from './components/DiiGuideModal';
 import { RoadmapModal } from './components/RoadmapModal';
+import { TutorialModal } from './components/TutorialModal';
 import {
   StatsHeader,
   type ClickActionMode,
@@ -45,6 +46,7 @@ import {
 
 const STORAGE_KEY = 'malla-industrial-fcfm-v1';
 const THEME_KEY = 'malla-industrial-fcfm-theme';
+const TUTORIAL_SEEN_KEY = 'malla-industrial-fcfm-tutorial-seen-v1';
 
 interface ToastMessage {
   id: number;
@@ -152,7 +154,23 @@ export const App: React.FC = () => {
   const [clickMode, setClickMode] = useState<ClickActionMode>('approve');
   const [guideOpen, setGuideOpen] = useState(false);
   const [roadmapOpen, setRoadmapOpen] = useState(false);
+  const [tutorialOpen, setTutorialOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(TUTORIAL_SEEN_KEY) !== '1';
+    } catch {
+      return false;
+    }
+  });
   const [toast, setToast] = useState<ToastMessage | null>(null);
+
+  const handleCloseTutorial = useCallback(() => {
+    setTutorialOpen(false);
+    try {
+      localStorage.setItem(TUTORIAL_SEEN_KEY, '1');
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
   const [layoutVersion, setLayoutVersion] = useState(0);
   const [mobileViewMode, setMobileViewMode] = useState<'list' | 'board'>('list');
   const [mobileSelectedSemester, setMobileSelectedSemester] = useState<number | 'all'>('all');
@@ -997,6 +1015,7 @@ export const App: React.FC = () => {
         onClearInProgress={handleClearInProgress}
         onOpenRoadmap={() => setRoadmapOpen(true)}
         onOpenGuide={() => setGuideOpen(true)}
+        onOpenTutorial={() => setTutorialOpen(true)}
         onExportJson={handleExportJson}
         onImportJson={handleImportJson}
         onResetAll={handleResetAll}
@@ -1177,6 +1196,7 @@ export const App: React.FC = () => {
                     return (
                       <div
                         key={`mobile-sem-${semester}`}
+                        data-tour={semester === 1 ? 'semester-col' : undefined}
                         className="rounded-xl border border-[#E2E4E8] dark:border-[#242934] bg-white dark:bg-[#14171D] overflow-hidden"
                       >
                         <div
@@ -1236,9 +1256,12 @@ export const App: React.FC = () => {
                               ).length;
 
                               return (
-                                <CourseCard
+                                <div
                                   key={`m-${course.id}`}
-                                  course={course}
+                                  data-tour={course.id === 'FI-PC1' ? 'elective-slot' : undefined}
+                                >
+                                  <CourseCard
+                                    course={course}
                                   status={status}
                                   highlightRole={
                                     selectedCourseId === course.id ? 'focused' : 'none'
@@ -1259,9 +1282,10 @@ export const App: React.FC = () => {
                                   onCardClick={handleCardClick}
                                   onToggleInProgress={handleToggleInProgress}
                                   onOpenDetail={handleOpenDetail}
-                                  onHoverStart={handleHoverStart}
-                                  onHoverEnd={handleHoverEnd}
-                                />
+                                    onHoverStart={handleHoverStart}
+                                    onHoverEnd={handleHoverEnd}
+                                  />
+                                </div>
                               );
                             })
                           )}
@@ -1389,6 +1413,7 @@ export const App: React.FC = () => {
                         return (
                           <div
                             key={semester}
+                            data-tour={semester === 1 ? 'semester-col' : undefined}
                             onDragOver={(e) => handleDragOverSemester(semester, e)}
                             onDragLeave={(e) => {
                               if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
@@ -1487,9 +1512,12 @@ export const App: React.FC = () => {
                                 ).length;
 
                                 return (
-                                  <CourseCard
+                                  <div
                                     key={course.id}
-                                    course={course}
+                                    data-tour={course.id === 'FI-PC1' ? 'elective-slot' : undefined}
+                                  >
+                                    <CourseCard
+                                      course={course}
                                     status={status}
                                     highlightRole={highlightRole}
                                     isSelected={selectedCourseId === course.id}
@@ -1517,8 +1545,9 @@ export const App: React.FC = () => {
                                     onDragEnd={handleDragEnd}
                                     onDragOverCard={handleDragOverCard}
                                     onDragLeaveCard={handleDragLeaveCard}
-                                    onDropOnCard={handleDropOnCard}
-                                  />
+                                      onDropOnCard={handleDropOnCard}
+                                    />
+                                  </div>
                                 );
                               })}
 
@@ -1611,6 +1640,9 @@ export const App: React.FC = () => {
 
       {/* DII Guide Summary Modal */}
       <DiiGuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
+
+      {/* Welcome & Usage Tutorial Modal */}
+      <TutorialModal open={tutorialOpen} onClose={handleCloseTutorial} />
 
       {/* Editorial Toast Notification */}
       {toast && (
