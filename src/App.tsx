@@ -231,20 +231,31 @@ export const App: React.FC = () => {
     [state.customSemesters, graph]
   );
 
+  const effectiveCourses = useMemo<Course[]>(
+    () =>
+      COURSES.map((c) => {
+        const customCredits = state.customOverrides[c.id]?.customCredits;
+        return typeof customCredits === 'number' && customCredits >= 0
+          ? { ...c, credits: customCredits }
+          : c;
+      }),
+    [state.customOverrides]
+  );
+
   const approvedCredits = useMemo(
-    () => computeApprovedCredits(COURSES, approvedSet),
-    [approvedSet]
+    () => computeApprovedCredits(effectiveCourses, approvedSet),
+    [effectiveCourses, approvedSet]
   );
 
   const inProgressCredits = useMemo(() => {
     let total = 0;
-    for (const c of COURSES) {
+    for (const c of effectiveCourses) {
       if (inProgressSet.has(c.id) && !approvedSet.has(c.id)) {
         total += c.credits;
       }
     }
     return total;
-  }, [inProgressSet, approvedSet]);
+  }, [effectiveCourses, inProgressSet, approvedSet]);
 
   const stageCredits = useMemo(() => {
     const result: Record<StageId, number> = {
@@ -252,31 +263,31 @@ export const App: React.FC = () => {
       licenciatura: 0,
       especialidad: 0,
     };
-    for (const c of COURSES) {
+    for (const c of effectiveCourses) {
       if (approvedSet.has(c.id)) {
         result[c.stage] += c.credits;
       }
     }
     return result;
-  }, [approvedSet]);
+  }, [effectiveCourses, approvedSet]);
 
   const simulatedUnlocks = useMemo(
     () =>
       new Set(
         getSimulatedUnlocksAfterCurrentSemester(
-          COURSES,
+          effectiveCourses,
           approvedSet,
           inProgressSet,
           approvedCredits
         )
       ),
-    [approvedSet, inProgressSet, approvedCredits]
+    [effectiveCourses, approvedSet, inProgressSet, approvedCredits]
   );
 
   const graduationProjection = useMemo(
     () =>
       simulateAcademicRoadmap(
-        COURSES,
+        effectiveCourses,
         graph,
         approvedSet,
         inProgressSet,
@@ -284,7 +295,7 @@ export const App: React.FC = () => {
         state.creditsPerSemester,
         { computeCriticalSet: true }
       ),
-    [graph, approvedSet, inProgressSet, state.entryYear, state.creditsPerSemester]
+    [effectiveCourses, graph, approvedSet, inProgressSet, state.entryYear, state.creditsPerSemester]
   );
 
   // Courses grouped by effective semester and custom slot order
@@ -293,7 +304,7 @@ export const App: React.FC = () => {
     for (let s = 1; s <= 11; s++) {
       map.set(s, []);
     }
-    for (const c of COURSES) {
+    for (const c of effectiveCourses) {
       const sem = state.customSemesters[c.id] ?? c.semester;
       map.get(sem)?.push(c);
     }
@@ -310,7 +321,7 @@ export const App: React.FC = () => {
       }
     }
     return map;
-  }, [state.customSemesters, state.customOrder]);
+  }, [effectiveCourses, state.customSemesters, state.customOrder]);
 
   // Detect any moved course placed at or before one of its prerequisites
   const prereqOrderWarnings = useMemo(() => {

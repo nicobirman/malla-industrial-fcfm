@@ -82,6 +82,7 @@ export const CourseCard: React.FC<CourseCardProps> = ({
   const catStyle = CATEGORY_STYLES[course.category];
   const displayCode = customOverride?.customCode?.trim() || course.code;
   const displayName = customOverride?.customName?.trim() || course.name;
+  const displayCredits = customOverride?.customCredits ?? course.credits;
 
   let ringClasses = 'border-[#DDE0E5] dark:border-[#2A303C]';
   let opacityClass = 'opacity-100';
@@ -248,7 +249,7 @@ export const CourseCard: React.FC<CourseCardProps> = ({
           <span
             className={`rounded px-1.5 py-[1px] tabular-nums text-[10.5px] font-semibold leading-tight ${catStyle.badgeBg} ${catStyle.badgeText}`}
           >
-            {course.credits} cr
+            {displayCredits} cr
           </span>
         </div>
       </div>

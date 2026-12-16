@@ -17,9 +17,9 @@ import {
   CATEGORY_LABELS,
   COURSES,
   SEMESTER_ROMAN,
-  SPECIALIZATION_OPTIONS,
   STAGE_METADATA,
 } from '../data/curriculum';
+import { ElectiveSelector } from './ElectiveSelector';
 import type { Course, CourseStatus, CustomCourseOverride } from '../types/curriculum';
 import { CATEGORY_STYLES } from '../utils/categoryStyles';
 import {
@@ -102,6 +102,7 @@ export const CourseDetailDrawer: React.FC<CourseDetailDrawerProps> = ({
   const override = customOverrides[course.id];
   const displayCode = override?.customCode?.trim() || course.code;
   const displayName = override?.customName?.trim() || course.name;
+  const displayCredits = override?.customCredits ?? course.credits;
 
   const directDependents = (graph.directDependents.get(course.id) ?? [])
     .map((id) => graph.byId.get(id))
@@ -121,7 +122,7 @@ export const CourseDetailDrawer: React.FC<CourseDetailDrawerProps> = ({
     Object.entries(customOverrides)
       .filter(([id]) => id !== course.id)
       .map(([, v]) => v.customCode)
-      .filter(Boolean)
+      .filter((code): code is string => Boolean(code))
   );
 
   return (
@@ -143,7 +144,7 @@ export const CourseDetailDrawer: React.FC<CourseDetailDrawerProps> = ({
               {STAGE_METADATA[course.stage].shortLabel}
             </span>
             <span className="tabular-nums text-xs font-bold text-[#222831] dark:text-[#E5E7EB] bg-[#F1F3F5] dark:bg-[#222630] px-2 py-0.5 rounded">
-              {course.credits} cr
+              {displayCredits} cr
             </span>
           </div>
           <h2 className="mt-2 text-lg font-bold text-[#1E242B] dark:text-white leading-snug">
@@ -511,108 +512,14 @@ export const CourseDetailDrawer: React.FC<CourseDetailDrawerProps> = ({
           )}
         </section>
 
-        {/* Customization */}
+        {/* Official U-Campus Electives & Formación Integral Catalog Selector */}
         {course.isCustomizable && (
-          <section className="rounded-lg border border-[#E3E5E8] dark:border-[#262B35] bg-[#FAFAFA] dark:bg-[#191D25] p-3.5 space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-[11px] font-bold uppercase tracking-wider text-[#4B5565] dark:text-[#CBD2DC]">
-                {course.customizableType === 'especializacion'
-                  ? 'Elegir curso de Especialización (4 de 9)'
-                  : 'Personalizar este espacio'}
-              </h3>
-              {(override?.customCode || override?.customName) && (
-                <button
-                  type="button"
-                  onClick={() => onUpdateCustomOverride(course.id, null)}
-                  className="text-[11px] font-semibold text-[#D32C2C] hover:underline"
-                >
-                  Restablecer
-                </button>
-              )}
-            </div>
-
-            {course.customizableType === 'especializacion' ? (
-              <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
-                {SPECIALIZATION_OPTIONS.map((opt) => {
-                  const isChosenHere = override?.customCode === opt.code;
-                  const isUsedElsewhere = usedSpecCodes.has(opt.code);
-                  return (
-                    <button
-                      key={opt.code}
-                      type="button"
-                      disabled={isUsedElsewhere}
-                      onClick={() =>
-                        onUpdateCustomOverride(course.id, {
-                          customCode: opt.code,
-                          customName: opt.name,
-                        })
-                      }
-                      className={`w-full flex items-center justify-between gap-2 rounded-md border px-2.5 py-2 text-left text-xs transition-colors ${
-                        isChosenHere
-                          ? 'border-[#1F563F] bg-[#EAF3EF] dark:bg-[#10241C] text-[#143D2C] dark:text-[#B8E6D3]'
-                          : isUsedElsewhere
-                          ? 'border-[#E3E5E8] dark:border-[#262B35] bg-[#F3F4F6] dark:bg-[#13161C] text-[#9AA3B2] cursor-not-allowed'
-                          : 'border-[#DCDFE4] dark:border-[#2C323E] bg-white dark:bg-[#14171D] hover:border-[#1F563F]'
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <span className="tabular-nums font-bold mr-1.5">{opt.code}</span>
-                        <span className="font-medium">{opt.name}</span>
-                      </div>
-                      <span className="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-[#F1F3F5] dark:bg-[#232833] text-[#5C6778] dark:text-[#98A2B3]">
-                        {isUsedElsewhere ? 'Ya elegido' : opt.area}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                <div>
-                  <label className="block text-[11px] font-semibold text-[#5C6778] dark:text-[#98A2B3] mb-1">
-                    Código del ramo (opcional)
-                  </label>
-                  <input
-                    type="text"
-                    value={override?.customCode ?? ''}
-                    onChange={(e) =>
-                      onUpdateCustomOverride(course.id, {
-                        customCode: e.target.value,
-                        customName: override?.customName ?? '',
-                      })
-                    }
-                    placeholder={
-                      course.customizableType === 'formacion_integral'
-                        ? 'Ej: EH2801 o FG1201'
-                        : 'Ej: CC3001 o IN5602'
-                    }
-                    className="w-full rounded-md border border-[#DCDFE4] dark:border-[#2C323E] bg-white dark:bg-[#14171D] px-3 py-1.5 text-xs tabular-nums text-[#1E242B] dark:text-white focus:outline-none focus:border-[#D32C2C]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-[#5C6778] dark:text-[#98A2B3] mb-1">
-                    Nombre del ramo
-                  </label>
-                  <input
-                    type="text"
-                    value={override?.customName ?? ''}
-                    onChange={(e) =>
-                      onUpdateCustomOverride(course.id, {
-                        customCode: override?.customCode ?? '',
-                        customName: e.target.value,
-                      })
-                    }
-                    placeholder={
-                      course.customizableType === 'formacion_integral'
-                        ? 'Ej: Historia Económica de Chile'
-                        : 'Ej: Algoritmos y Estructuras de Datos'
-                    }
-                    className="w-full rounded-md border border-[#DCDFE4] dark:border-[#2C323E] bg-white dark:bg-[#14171D] px-3 py-1.5 text-xs text-[#1E242B] dark:text-white focus:outline-none focus:border-[#D32C2C]"
-                  />
-                </div>
-              </div>
-            )}
-          </section>
+          <ElectiveSelector
+            course={course}
+            override={override}
+            usedCodesElsewhere={usedSpecCodes}
+            onSelect={(next) => onUpdateCustomOverride(course.id, next)}
+          />
         )}
 
         {/* DII Guide Note */}

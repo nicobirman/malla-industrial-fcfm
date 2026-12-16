@@ -38,9 +38,24 @@ export interface SpecializationOption {
   area: string;
 }
 
+export type ElectiveCatalogKey =
+  | 'formacion_integral_pc'
+  | 'formacion_integral_lic'
+  | 'electivo_licenciatura'
+  | 'especializacion'
+  | 'electivo_especialidad';
+
+export interface CatalogCourseOption {
+  code: string;
+  name: string;
+  credits: number;
+  prefix: string;
+}
+
 export interface CustomCourseOverride {
   customCode?: string;
   customName?: string;
+  customCredits?: number;
 }
 
 export interface CurriculumState {
