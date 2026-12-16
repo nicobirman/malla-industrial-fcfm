@@ -1,12 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect x="2" y="2" width="60" height="60" rx="14" ry="14" fill="#FFFFFF" stroke="#D32C2C" stroke-width="3.5" />
-  <text
-    x="32"
-    y="47"
-    text-anchor="middle"
-    font-family="'IBM Plex Sans', 'Segoe UI', Arial, sans-serif"
-    font-weight="800"
-    font-size="44"
+  <!-- Classical Roman serif "J" inspired by the Beauchef 850 "ESCUELA DE INJENIERIA" facade, transparent background -->
+  <path
     fill="#D32C2C"
-  >J</text>
+    d="M 27 4
+       L 54 4
+       L 54 8.5
+       C 48 9 46.5 10.5 46.5 16.5
+       L 46.5 39.5
+       C 46.5 53.5 37 61 23.5 61
+       C 14.5 61 9 56.8 9 51.2
+       C 9 47.4 11.9 44.8 15.6 44.8
+       C 19.2 44.8 21.8 47.3 22 50.6
+       C 22.2 53.4 20.8 55 24 55
+       C 30.8 55 34.5 50.2 34.5 40.5
+       L 34.5 16.5
+       C 34.5 10.5 33 9 27 8.5
+       Z"
+  />
 </svg>
